@@ -1,86 +1,129 @@
-"""Tra số hiệu bưu gửi EMS của Bưu điện Việt Nam (VNPost): list xếp sẵn + tìm kiếm nhị phân và set; đo thời gian, bộ nhớ."""
-from bisect import bisect_left
+"""Tốc độ bốc dỡ nhỏ nhất ở cảng Gemadept: hai giải pháp cùng kết quả (thử lần lượt, tìm nhị phân trên đáp án), đo so sánh."""
 import random
-import sys
 import timeit
 
 
-def make_codes():
-    """Có sẵn. Dữ liệu mẫu: các số hiệu đang lưu kho, đã xếp tăng dần."""
-    return ["EE100200301VN", "EE100200315VN", "EE100200342VN", "EE100200388VN", "EE100200410VN",
-            "EE100200457VN", "EE100200493VN", "EE100200520VN"]
+def make_ships():
+    """Có sẵn. Dữ liệu mẫu: các tàu chờ cập bến theo thứ tự, mỗi tàu là (mã tàu, số container)."""
+    return [("GMD01", 340), ("GMD02", 125), ("GMD03", 610), ("GMD04", 90), ("GMD05", 455)]
 
 
-def check_code(text):
-    """Số hiệu dạng EE + 9 chữ số + VN (không phân biệt hoa thường); trả chuỗi viết hoa."""
-    if not isinstance(text,str):
-        raise ValueError("Số hiệu phải có dạng EE, 9 chữ số, VN")
-    code = text.strip().upper()
-
-    so = code[2:11]
-    if len(code)!=13 or not code.startswith('EE') or not code.endswith('VN') or not so.isdigit():
-        raise ValueError("Số hiệu phải có dạng EE, 9 chữ số, VN")
-    return code
-    
+def hours_needed(ships, speed):
+    """Có sẵn. Tổng số giờ khi bốc dỡ speed container mỗi giờ: mỗi tàu cần ceil(container / speed) giờ, các tàu làm lần lượt."""
+    return sum((count + speed - 1) // speed for _, count in ships)
 
 
-class Tracker:
-    """Kho bưu gửi: codes là list luôn xếp tăng dần, code_set là set cùng nội dung (hai cấu trúc luôn khớp)."""
-
-    def __init__(self, codes=()):
-        self.codes = sorted(codes)
-        self.code_set = set(self.codes)
-
-    def has_list(self, code):
-        """Có số hiệu trong list không: tìm vị trí bằng bisect rồi so một phần tử; không dùng in trên list."""
-        idx = bisect_left(self.codes, code)
-        return idx < len(self.codes) and self.codes[idx] == code
-
-    def has_set(self, code):
-        """Có số hiệu trong set không."""
-        return code in self.code_set
-
-    def add(self, text):
-        """Nhận bưu gửi vào kho; trả (số hiệu, vị trí trong list)."""
-        code = check_code(text)
-        idx = bisect_left(self.codes, code)
-        if idx < len(self.codes) and self.codes[idx] == code:
-            raise ValueError(f"Số hiệu đã có: {code}")
-        # Chèn đồng thời vào cả list và set để hai cấu trúc luôn khớp
-        self.codes.insert(idx, code)
-        self.code_set.add(code)
-        return (code, idx)
-
-    def deliver(self, text):
-        """Phát xong: bỏ số hiệu khỏi cả list và set; trả số hiệu."""
-        code = check_code(text)
-        idx = bisect_left(self.codes, code)
-        if idx >= len(self.codes) or self.codes[idx] != code:
-            raise ValueError(f"Không có số hiệu: {code}")
-        self.codes.pop(idx)
-        self.code_set.remove(code)
-        return code
-
-    def batch(self, text):
-        """Kiểm tra nhiều số hiệu (cách nhau bởi khoảng trắng hoặc dấu phẩy); trả (list có, list không có) theo thứ tự nhập."""
-        if not isinstance(text, str):
-            raise ValueError("Chưa nhập số hiệu nào")
-        tokens = text.replace(",", " ").split()
-        if not tokens:
-            raise ValueError("Chưa nhập số hiệu nào")
-
-        # Kiểm tra toàn bộ định dạng trước; một số hiệu sai sẽ báo lỗi cho cả lượt
-        codes = [check_code(token) for token in tokens]
-        found = []
-        missing = []
-        for code in codes:
-            if self.has_list(code):
-                found.append(code)
-            else:
-                missing.append(code)
-        return (found, missing)
+def check_hours(text):
+    """Có sẵn. Số giờ là số nguyên từ 1 đến 10000; trả int."""
+    t = text.strip()
+    if not t.isdigit() or not 1 <= int(t) <= 10000:
+        raise ValueError("Số giờ phải là số nguyên từ 1 đến 10000")
+    return int(t)
 
 
-def benchmark(sizes=(100000, 200000, 400000), queries=20000):
-    """Mỗi n một dòng (n, ms list nhị phân, ms set, KB list, KB set) cho cùng queries số hiệu ngẫu nhiên; hạt giống 20."""
-    
+def check_feasible(ships, hours):
+    """Báo lỗi khi không có tàu, hoặc khi số giờ ít hơn số tàu (mỗi tàu cần ít nhất 1 giờ)."""
+    if not ships:
+        raise ValueError("Chưa có tàu nào")
+    if hours < len(ships):
+        raise ValueError(f"Không thể xong {len(ships)} tàu trong {hours} giờ")
+
+
+def min_speed_v1(ships, hours):
+    """Giải pháp 1: thử speed = 1, 2, 3, ... đến khi kịp; trả (speed nhỏ nhất, số lần gọi hours_needed)."""
+    check_feasible(ships, hours)
+    speed = 1
+    checks = 0
+    while True:
+        checks += 1
+        if hours_needed(ships, speed) <= hours:
+            return (speed, checks)
+        speed += 1
+
+
+def min_speed_v2(ships, hours):
+    """Giải pháp 2: cùng kết quả; tìm nhị phân trên đoạn tốc độ [1, số container lớn nhất của một tàu].
+
+    Tốc độ càng lớn thì số giờ càng ít (đơn điệu), nên tìm vị trí đầu tiên "kịp". Trả (speed, số lần gọi hours_needed).
+    """
+    check_feasible(ships, hours)
+    low = 1
+    high = max(count for _, count in ships)
+    best = high
+    checks = 0
+
+    # Bất biến: best luôn là tốc độ nhỏ nhất đã kiểm tra đạt <= hours
+    while low <= high:
+        mid = (low + high) // 2
+        checks += 1
+        if hours_needed(ships, mid) <= hours:
+            best = mid
+            high = mid - 1
+        else:
+            low = mid + 1
+    return (best, checks)
+
+
+def choose(which):
+    """Trả hàm của giải pháp which ("1" hoặc "2")."""
+    if not isinstance(which, str):
+        raise ValueError("Giải pháp phải là 1 hoặc 2")
+    choice = which.strip()
+    if choice == "1":
+        return min_speed_v1
+    if choice == "2":
+        return min_speed_v2
+    raise ValueError("Giải pháp phải là 1 hoặc 2")
+
+
+def add_ship(ships, code, count_text):
+    """Thêm tàu vào cuối hàng chờ: mã GMD + 2 chữ số không trùng, số container nguyên 1 đến 5000; trả mã."""
+    if not isinstance(code, str):
+        raise ValueError("Mã tàu phải có dạng GMD và 2 chữ số")
+    ship_id = code.strip().upper()
+    digits = ship_id[3:]
+    if len(ship_id) != 5 or not ship_id.startswith("GMD") or not (digits.isascii() and digits.isdigit()):
+        raise ValueError("Mã tàu phải có dạng GMD và 2 chữ số")
+
+    for existing_id, _ in ships:
+        if existing_id == ship_id:
+            raise ValueError(f"Mã tàu đã có: {ship_id}")
+
+    # Loại trừ bool vì trong Python bool kế thừa int
+    if isinstance(count_text, bool):
+        raise ValueError("Số container phải là số nguyên từ 1 đến 5000")
+    if isinstance(count_text, int):
+        count = count_text
+    elif isinstance(count_text, str):
+        try:
+            count = int(count_text.strip())
+        except ValueError:
+            raise ValueError("Số container phải là số nguyên từ 1 đến 5000")
+    else:
+        raise ValueError("Số container phải là số nguyên từ 1 đến 5000")
+
+    if not 1 <= count <= 5000:
+        raise ValueError("Số container phải là số nguyên từ 1 đến 5000")
+
+    ships.append((ship_id, count))
+    return ship_id
+
+
+def fake_ships(rng, count):
+    """Có sẵn. count tàu giả, mỗi tàu 1 đến 5000 container."""
+    return [("T%05d" % k, rng.randint(1, 5000)) for k in range(count)]
+
+
+def benchmark(sizes=(100, 200, 400)):
+    """Mỗi n một dòng (n, ms giải pháp 1, ms giải pháp 2, lần kiểm tra 1, lần kiểm tra 2); số giờ = 3n; hạt giống 20."""
+    rng = random.Random(20)
+    rows = []
+    for n in sizes:
+        ships = fake_ships(rng, n)
+        hours = 3 * n
+        _, checks_1 = min_speed_v1(ships, hours)
+        _, checks_2 = min_speed_v2(ships, hours)
+        ms_1 = timeit.timeit(lambda: min_speed_v1(ships, hours), number=1) * 1000
+        ms_2 = timeit.timeit(lambda: min_speed_v2(ships, hours), number=1) * 1000
+        rows.append((n, ms_1, ms_2, checks_1, checks_2))
+    return rows
